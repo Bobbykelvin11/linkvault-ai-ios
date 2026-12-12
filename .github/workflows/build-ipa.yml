@@ -1,0 +1,85 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Build unsigned iOS IPA
+    runs-on: macos-15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select the newest stable Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          if [ -z "$X" ]; then X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true); fi
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+
+      - name: Generate AppIcon
+        run: |
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" install --quiet pillow
+          "$RUNNER_TEMP/icon-venv/bin/python" scripts/generate_icon.py
+
+      - name: Install XcodeGen
+        run: brew install xcodegen || brew upgrade xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build (Release, iphoneos, unsigned)
+        run: |
+          xcodebuild -project LinkVaultAI.xcodeproj -scheme LinkVaultAI -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" build \
+            > build.log 2>&1 || { echo "::group::errors"; grep -E "error:" build.log | sort -u | head -150; echo "::endgroup::"; tail -80 build.log; exit 1; }
+          grep -E "warning:" build.log | grep -v deprecated | sort -u | head -40 || true
+          tail -5 build.log
+
+      - name: Verify bundle
+        run: |
+          set -e
+          APP=build/Release-iphoneos/LinkVaultAI.app
+          plutil -lint "$APP/Info.plist"
+          test -f "$APP/LinkVaultAI"
+          file "$APP/LinkVaultAI"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryAddUsageDescription" "$APP/Info.plist"
+          ls -la "$APP"
+
+      - name: Package IPA
+        run: |
+          set -e
+          rm -rf Payload LinkVaultAI-unsigned.ipa
+          mkdir Payload
+          cp -R build/Release-iphoneos/LinkVaultAI.app Payload/
+          zip -qry LinkVaultAI-unsigned.ipa Payload
+          ls -lh LinkVaultAI-unsigned.ipa
+          unzip -l LinkVaultAI-unsigned.ipa | head -30
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkVaultAI-unsigned-ipa
+          path: LinkVaultAI-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: "*.log"
+          if-no-files-found: ignore
