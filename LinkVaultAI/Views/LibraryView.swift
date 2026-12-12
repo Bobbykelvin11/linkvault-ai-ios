@@ -1,4 +1,5 @@
 import AVKit
+import QuickLook
 import SwiftUI
 
 struct LibraryView: View {
