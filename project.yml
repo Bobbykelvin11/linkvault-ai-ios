@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "2"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -25,18 +25,45 @@ targets:
       - path: LinkVaultAI
         excludes:
           - "Info.plist"
+          - "*.entitlements"
+      - path: Shared
+    dependencies:
+      - target: LinkVaultShareExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bobbymedia.linkvaultai
         PRODUCT_NAME: LinkVaultAI
         INFOPLIST_FILE: LinkVaultAI/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LinkVaultAI/LinkVaultAI.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
+
+  LinkVaultShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: LinkVaultShareExtension
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobbymedia.linkvaultai.share
+        PRODUCT_NAME: LinkVaultShareExtension
+        INFOPLIST_FILE: LinkVaultShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LinkVaultShareExtension/LinkVaultShareExtension.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
 
 schemes:
   LinkVaultAI:
     build:
       targets:
         LinkVaultAI: all
+        LinkVaultShareExtension: all

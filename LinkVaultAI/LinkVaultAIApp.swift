@@ -1,7 +1,32 @@
 import SwiftUI
+import UIKit
+import UserNotifications
+
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        IncomingDownloads.configure()
+        UNUserNotificationCenter.current().delegate = self
+        if LocalNotifier.enabled {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+        return true
+    }
+
+    /// iOS wakes the app here when a Share Extension background download finishes.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        IncomingDownloads.configure()
+        BackgroundDownloader.shared.handleEvents(identifier: identifier, completion: completionHandler)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+}
 
 @main
 struct LinkVaultAIApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = DownloadStore.shared
     @StateObject private var downloads = DownloadManager()
     @StateObject private var appState = AppState()
@@ -12,6 +37,18 @@ struct LinkVaultAIApp: App {
                 .environmentObject(store)
                 .environmentObject(downloads)
                 .environmentObject(appState)
+                .onAppear { processIncoming() }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { processIncoming() }
+        }
+    }
+
+    private func processIncoming() {
+        IncomingDownloads.configure()
+        IncomingDownloads.importInbox()
+        for url in HandoffQueue.drain() {
+            downloads.downloadResolving(url)
         }
     }
 }
@@ -58,8 +95,4 @@ struct ContentView: View {
                 .tag(AppState.Tab.ai)
         }
     }
-}
-
-extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }

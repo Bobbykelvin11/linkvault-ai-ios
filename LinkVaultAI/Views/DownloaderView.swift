@@ -1,5 +1,7 @@
+import Photos
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct DownloaderView: View {
     @EnvironmentObject private var downloads: DownloadManager
@@ -11,6 +13,8 @@ struct DownloaderView: View {
     @State private var errorText: String?
     @State private var filter: LibraryFilter = .all
     @FocusState private var fieldFocused: Bool
+    @AppStorage(AppSettings.autoSavePhotosKey) private var autoSavePhotos = false
+    @AppStorage(SharedConfig.notifyKey, store: SharedConfig.sharedDefaults) private var notifyShares = true
 
     private var trimmedLink: String { linkText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -42,6 +46,7 @@ struct DownloaderView: View {
                 }
                 if !downloads.active.isEmpty { activeSection }
                 if let scan { scanSection(scan) }
+                shareSection
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
@@ -96,6 +101,30 @@ struct DownloaderView: View {
             .padding(.vertical, 4)
         } footer: {
             Text("Paste a direct file link (video, photo, IPA, APK, PDF, ZIP, MP3…) or a public web page and LinkVault finds the media on it. Private, paywalled or DRM-protected content isn't supported.")
+        }
+    }
+
+    private var shareSection: some View {
+        Section {
+            Toggle("Auto-save downloaded media to Photos", isOn: $autoSavePhotos)
+                .onChange(of: autoSavePhotos) { isOn in
+                    if isOn { Task { _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly) } }
+                }
+            Toggle("Notify when share downloads finish", isOn: $notifyShares)
+                .onChange(of: notifyShares) { isOn in
+                    if isOn { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+                }
+            if SharedConfig.groupContainer != nil {
+                Label("Background share downloads: ready", systemImage: "checkmark.seal.fill")
+                    .font(.footnote).foregroundStyle(.green)
+            } else {
+                Label("Background share downloads limited: this install's signature has no App Group, so shared links download while the popup is open or when you next open LinkVault.", systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Share from any app")
+        } footer: {
+            Text("In TikTok, Safari, X or any app tap Share → LinkVault AI. A small popup starts the download in the background and closes by itself — you stay in the app you're using. Finished files appear in Library and in the Files app.")
         }
     }
 

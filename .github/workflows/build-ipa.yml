@@ -48,16 +48,31 @@ jobs:
           grep -E "warning:" build.log | grep -v deprecated | sort -u | head -40 || true
           tail -5 build.log
 
-      - name: Verify bundle
+      - name: Verify bundle (app + share extension, arm64)
         run: |
           set -e
           APP=build/Release-iphoneos/LinkVaultAI.app
-          plutil -lint "$APP/Info.plist"
-          test -f "$APP/LinkVaultAI"
-          file "$APP/LinkVaultAI"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          EXT="$APP/PlugIns/LinkVaultShareExtension.appex"
+          plutil -lint "$APP/Info.plist" "$EXT/Info.plist"
+          for BIN in "$APP/LinkVaultAI" "$EXT/LinkVaultShareExtension"; do
+            test -f "$BIN"
+            file "$BIN"
+            lipo -archs "$BIN" | tee /dev/stderr | grep -qw arm64
+          done
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" | grep -qx com.bobbymedia.linkvaultai
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$EXT/Info.plist" | grep -qx com.bobbymedia.linkvaultai.share
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$EXT/Info.plist" | grep -qx com.apple.share-services
           /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryAddUsageDescription" "$APP/Info.plist"
-          ls -la "$APP"
+          ls -la "$APP" "$APP/PlugIns"
+
+      - name: Embed App Group entitlements (ad-hoc signature so your signer keeps them)
+        run: |
+          set -e
+          APP=build/Release-iphoneos/LinkVaultAI.app
+          codesign --force --sign - --timestamp=none --entitlements LinkVaultShareExtension/LinkVaultShareExtension.entitlements "$APP/PlugIns/LinkVaultShareExtension.appex"
+          codesign --force --sign - --timestamp=none --entitlements LinkVaultAI/LinkVaultAI.entitlements "$APP"
+          codesign -d --entitlements - "$APP/PlugIns/LinkVaultShareExtension.appex" || true
+          codesign -d --entitlements - "$APP" || true
 
       - name: Package IPA
         run: |
@@ -67,7 +82,8 @@ jobs:
           cp -R build/Release-iphoneos/LinkVaultAI.app Payload/
           zip -qry LinkVaultAI-unsigned.ipa Payload
           ls -lh LinkVaultAI-unsigned.ipa
-          unzip -l LinkVaultAI-unsigned.ipa | head -30
+          unzip -t LinkVaultAI-unsigned.ipa | tail -1
+          unzip -l LinkVaultAI-unsigned.ipa | grep -E "LinkVaultAI.app/LinkVaultAI$|LinkVaultShareExtension.appex/LinkVaultShareExtension$"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
