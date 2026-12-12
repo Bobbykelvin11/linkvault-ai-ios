@@ -185,7 +185,7 @@ enum MediaResolver {
     }
 
     static func scriptJSON(id: String, in html: String) -> Any? {
-        let pattern = "<script[^>]*id=\"" + NSRegularExpression.escapedPattern(for: id) + "\"[^>]*>(.*?)<\/script>"
+        let pattern = "<script[^>]*id=\"" + NSRegularExpression.escapedPattern(for: id) + "\"[^>]*>(.*?)<" + "/" + "script>"
         guard let body = captures(pattern, in: html, limit: 1).first, let data = body.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
