@@ -4,10 +4,12 @@ struct ExtractedMedia: Identifiable, Hashable {
     let url: URL
     let category: FileCategory
     let source: String
+    var suggestedName: String? = nil
 
     var id: String { url.absoluteString }
 
     var displayName: String {
+        if let suggestedName, !suggestedName.isEmpty { return suggestedName }
         let name = url.lastPathComponent
         if name.isEmpty || name == "/" { return url.host ?? "file" }
         return name.removingPercentEncoding ?? name
@@ -160,6 +162,7 @@ enum MediaExtractor {
             guard let resolved = URL(string: s, relativeTo: baseURL) ?? URL(string: s.replacingOccurrences(of: " ", with: "%20"), relativeTo: baseURL) else { return }
             let url = resolved.absoluteURL
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+            if MediaResolver.isJunk(url) { return }
             let key = url.absoluteString
             if seen.contains(key) { return }
             let byExtension = FileCategory.from(fileExtension: url.pathExtension, mime: nil)
@@ -206,6 +209,10 @@ enum MediaExtractor {
         for match in regexMatches(#"<img\b[^>]*>"#, in: html) {
             guard let tag = substring(html, match, 0) else { continue }
             let a = attributes(of: tag)
+            if let width = Int(a["width"] ?? ""), width < 100 { continue }
+            if let height = Int(a["height"] ?? ""), height < 100 { continue }
+            let classes = (a["class"] ?? "").lowercased() + " " + (a["alt"] ?? "").lowercased()
+            if ["logo", "avatar", "icon", "emoji", "badge"].contains(where: { classes.contains($0) }) { continue }
             if let srcset = a["srcset"] ?? a["data-srcset"] { add(largestFromSrcset(srcset), source: "Image (hi-res)", category: .image) }
             add(a["data-src"] ?? a["data-original"] ?? a["data-lazy-src"], source: "Image", category: .image)
             add(a["src"], source: "Image", category: .image)
@@ -240,24 +247,3 @@ enum MediaExtractor {
     }
 }
 
-/// Turns a shared link into one downloadable public URL (direct file, or the best media on a public page).
-enum MediaResolver {
-    struct Target {
-        let url: URL
-        let category: FileCategory
-        let pageTitle: String?
-    }
-
-    static func resolve(_ url: URL) async throws -> Target {
-        let direct = FileCategory.from(fileExtension: url.pathExtension, mime: nil)
-        if direct != .other { return Target(url: url, category: direct, pageTitle: nil) }
-        let (data, response) = try await MediaExtractor.fetchLimited(url, limit: 3_000_000)
-        let mime = (response.mimeType ?? "").lowercased()
-        guard mime.contains("html"), !data.isEmpty else {
-            return Target(url: response.url ?? url, category: FileCategory.from(fileExtension: "", mime: response.mimeType), pageTitle: nil)
-        }
-        let scan = MediaExtractor.scan(html: String(decoding: data, as: UTF8.self), baseURL: response.url ?? url)
-        guard let best = scan.media.first else { throw DownloadError.noPublicMedia }
-        return Target(url: best.url, category: best.category, pageTitle: scan.title)
-    }
-}

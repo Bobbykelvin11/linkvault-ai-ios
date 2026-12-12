@@ -8,6 +8,8 @@ enum SharedConfig {
     /// Each share gets its own background session so two extension processes never fight over one identifier.
     static let extensionSessionPrefix = "com.bobbymedia.linkvaultai.bgdownload.share."
     static let notifyKey = "notifyOnShareDownload"
+    static let cobaltURLKey = "cobalt.url"
+    static let cobaltKeyKey = "cobalt.apiKey"
 
     /// nil when the installed signature has no App Group entitlement.
     static var groupContainer: URL? {
@@ -85,6 +87,11 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         return task
     }
 
+    /// Number of tasks iOS has accepted for this session (used to confirm the download really started).
+    func taskCount(identifier: String) async -> Int {
+        await session(identifier: identifier).allTasks.count
+    }
+
     /// Called from application(_:handleEventsForBackgroundURLSession:completionHandler:).
     func handleEvents(identifier: String, completion: @escaping () -> Void) {
         lock.lock()
@@ -117,8 +124,10 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         let staged = stagingDir.appendingPathComponent(UUID().uuidString + ".download")
         do {
             try FileManager.default.moveItem(at: location, to: staged)
+            try DownloadValidator.validate(fileAt: staged, response: downloadTask.response)
             onFileReady?(staged, meta, downloadTask.response)
         } catch {
+            try? FileManager.default.removeItem(at: staged)
             onFailure?(meta, error)
         }
     }

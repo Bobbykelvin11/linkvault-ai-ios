@@ -15,6 +15,8 @@ struct DownloaderView: View {
     @FocusState private var fieldFocused: Bool
     @AppStorage(AppSettings.autoSavePhotosKey) private var autoSavePhotos = false
     @AppStorage(SharedConfig.notifyKey, store: SharedConfig.sharedDefaults) private var notifyShares = true
+    @AppStorage(SharedConfig.cobaltURLKey, store: SharedConfig.sharedDefaults) private var cobaltURL = ""
+    @AppStorage(SharedConfig.cobaltKeyKey, store: SharedConfig.sharedDefaults) private var cobaltKey = ""
 
     private var trimmedLink: String { linkText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -114,6 +116,14 @@ struct DownloaderView: View {
                 .onChange(of: notifyShares) { isOn in
                     if isOn { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
                 }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Cobalt server (optional)").font(.footnote).foregroundStyle(.secondary)
+                TextField("https://your-cobalt-instance.example", text: $cobaltURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Cobalt API key (if your server needs one)", text: $cobaltKey)
+            }
             if SharedConfig.groupContainer != nil {
                 Label("Background share downloads: ready", systemImage: "checkmark.seal.fill")
                     .font(.footnote).foregroundStyle(.green)
@@ -124,7 +134,7 @@ struct DownloaderView: View {
         } header: {
             Text("Share from any app")
         } footer: {
-            Text("In TikTok, Safari, X or any app tap Share → LinkVault AI. A small popup starts the download in the background and closes by itself — you stay in the app you're using. Finished files appear in Library and in the Files app.")
+            Text("In TikTok, Safari, X or any app tap Share → LinkVault AI. A small popup starts the download in the background and closes by itself — you stay in the app you're using. Finished files appear in Library and in the Files app. Works with public TikTok, X, Reddit, Instagram, Facebook, Snapchat Spotlight, Pinterest and web links. YouTube (and a backup for the others) needs your own Cobalt server URL above.")
         }
     }
 
@@ -156,7 +166,7 @@ struct DownloaderView: View {
             if scan.media.isEmpty {
                 Text("No public images, videos or files were found on this page. Some sites only load media after sign-in or protect it.")
                     .font(.subheadline)
-                Button { downloads.download(scan.pageURL) } label: { Label("Save the page itself", systemImage: "doc.text") }
+                Button { downloads.download(scan.pageURL, allowWebPage: true) } label: { Label("Save the page itself", systemImage: "doc.text") }
             } else {
                 Picker("Type", selection: $filter) {
                     ForEach(LibraryFilter.allCases) { option in
@@ -185,7 +195,7 @@ struct DownloaderView: View {
                         media: media,
                         isSelected: selected.contains(media.id),
                         toggle: { toggle(media) },
-                        download: { downloads.download(media.url) }
+                        download: { downloads.download(media.url, suggestedName: media.suggestedName) }
                     )
                 }
             }
@@ -215,7 +225,7 @@ struct DownloaderView: View {
 
     private func downloadBatch() {
         let targets = selected.isEmpty ? visibleMedia : visibleMedia.filter { selected.contains($0.id) }
-        for media in targets { downloads.download(media.url) }
+        for media in targets { downloads.download(media.url, suggestedName: media.suggestedName) }
         selected.removeAll()
     }
 
@@ -235,8 +245,8 @@ struct DownloaderView: View {
             do {
                 let result = try await downloads.inspect(url)
                 switch result {
-                case .directFile(let fileURL):
-                    downloads.download(fileURL)
+                case .directFile(let fileURL, let name):
+                    downloads.download(fileURL, suggestedName: name)
                 case .page(let pageScan):
                     scan = pageScan
                 }

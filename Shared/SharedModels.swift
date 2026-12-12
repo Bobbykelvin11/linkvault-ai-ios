@@ -87,6 +87,9 @@ enum DownloadError: LocalizedError {
     case noFile
     case photosDenied
     case noPublicMedia
+    case emptyFile
+    case tooSmall(Int64)
+    case webPageInsteadOfFile
 
     var errorDescription: String? {
         switch self {
@@ -101,6 +104,12 @@ enum DownloadError: LocalizedError {
             return "The download finished without a file."
         case .photosDenied:
             return "Photos access was denied. Turn it on in Settings > LinkVault AI > Photos."
+        case .emptyFile:
+            return "The download was empty. The link may have expired — try sharing it again."
+        case .tooSmall(let bytes):
+            return "The server sent only \(bytes) bytes, not a real video, photo or file. The post may be private or the link expired."
+        case .webPageInsteadOfFile:
+            return "This link returned a web page instead of a downloadable file (often a sign-in wall, a bot check or an error page), so nothing was saved."
         case .noPublicMedia:
             return "No public video, photo or file was found at that link. Private, sign-in-only or protected media can't be downloaded."
         }

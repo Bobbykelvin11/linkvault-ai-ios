@@ -31,7 +31,7 @@ enum IncomingDownloads {
 
     static func finalize(staged: URL, meta: DownloadMeta, mime: String?, suggestedName: String?, notify: Bool) {
         let resolved = URL(string: meta.resolved) ?? URL(string: meta.source) ?? AppPaths.downloads
-        let name = FileNaming.fileName(suggested: suggestedName ?? meta.name, url: resolved, mime: mime)
+        let name = FileNaming.fileName(suggested: meta.name ?? suggestedName, url: resolved, mime: mime)
         let destination = FileNaming.uniqueDestination(for: name)
         do {
             try FileManager.default.moveItem(at: staged, to: destination)

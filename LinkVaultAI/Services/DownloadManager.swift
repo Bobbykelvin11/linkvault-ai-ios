@@ -19,7 +19,7 @@ struct ActiveDownload: Identifiable {
 }
 
 enum InspectResult {
-    case directFile(URL)
+    case directFile(URL, String?)
     case page(PageScan)
 }
 
@@ -40,22 +40,18 @@ final class DownloadManager: ObservableObject {
         return url
     }
 
-    /// Decides whether a link is a direct file or a public web page and, for pages,
-    /// extracts the public media they reference.
+    /// Resolves a link (TikTok, X, Reddit, Instagram, Facebook, YouTube via Cobalt, Snapchat, Pinterest,
+    /// direct files and public web pages) into real media URLs.
     nonisolated func inspect(_ url: URL) async throws -> InspectResult {
-        if FileCategory.from(fileExtension: url.pathExtension, mime: nil) != .other {
-            return .directFile(url)
+        let resolution = try await MediaResolver.resolve(url)
+        if resolution.items.count == 1, let only = resolution.items.first {
+            return .directFile(only.url, only.suggestedName)
         }
-        let (data, response) = try await MediaExtractor.fetchLimited(url, limit: 3_000_000)
-        let mime = (response.mimeType ?? "").lowercased()
-        guard mime.contains("html"), !data.isEmpty else {
-            return .directFile(response.url ?? url)
-        }
-        let html = String(decoding: data, as: UTF8.self)
-        return .page(MediaExtractor.scan(html: html, baseURL: response.url ?? url))
+        let media = resolution.items.map { ExtractedMedia(url: $0.url, category: $0.category, source: resolution.service, suggestedName: $0.suggestedName) }
+        return .page(PageScan(pageURL: url, title: resolution.title, media: media))
     }
 
-    func download(_ url: URL, suggestedName: String? = nil) {
+    func download(_ url: URL, suggestedName: String? = nil, allowWebPage: Bool = false) {
         let id = UUID()
         let fallbackName = url.lastPathComponent.isEmpty || url.lastPathComponent == "/" ? (url.host ?? "download") : url.lastPathComponent
         active.insert(ActiveDownload(id: id, url: url, fileName: suggestedName ?? (fallbackName.removingPercentEncoding ?? fallbackName)), at: 0)
@@ -79,7 +75,7 @@ final class DownloadManager: ObservableObject {
             let stagedURL = staged
             let finalError = failure
             Task { @MainActor in
-                self?.finish(id: id, sourceURL: url, staged: stagedURL, response: response, error: finalError)
+                self?.finish(id: id, sourceURL: url, preferredName: suggestedName, allowWebPage: allowWebPage, staged: stagedURL, response: response, error: finalError)
             }
         }
 
@@ -98,8 +94,10 @@ final class DownloadManager: ObservableObject {
     func downloadResolving(_ url: URL) {
         Task {
             do {
-                let target = try await MediaResolver.resolve(url)
-                download(target.url)
+                let resolution = try await MediaResolver.resolve(url)
+                for item in resolution.items.prefix(20) {
+                    download(item.url, suggestedName: item.suggestedName)
+                }
             } catch {
                 lastMessage = "Couldn't get the shared link: \(error.localizedDescription)"
             }
@@ -116,7 +114,7 @@ final class DownloadManager: ObservableObject {
         active[index].expected = expected
     }
 
-    private func finish(id: UUID, sourceURL: URL, staged: URL?, response: URLResponse?, error: Error?) {
+    private func finish(id: UUID, sourceURL: URL, preferredName: String?, allowWebPage: Bool, staged: URL?, response: URLResponse?, error: Error?) {
         observers[id]?.invalidate()
         observers[id] = nil
         tasks[id] = nil
@@ -139,9 +137,16 @@ final class DownloadManager: ObservableObject {
             lastMessage = DownloadError.httpStatus(http.statusCode).localizedDescription
             return
         }
+        do {
+            try DownloadValidator.validate(fileAt: staged, response: response, allowWebPage: allowWebPage)
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            lastMessage = error.localizedDescription
+            return
+        }
 
         let mime = response?.mimeType
-        let name = FileNaming.fileName(suggested: response?.suggestedFilename, url: response?.url ?? sourceURL, mime: mime)
+        let name = FileNaming.fileName(suggested: preferredName ?? response?.suggestedFilename, url: response?.url ?? sourceURL, mime: mime)
         let destination = FileNaming.uniqueDestination(for: name)
         do {
             try FileManager.default.moveItem(at: staged, to: destination)
